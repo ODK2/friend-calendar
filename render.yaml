@@ -1,24 +1,23 @@
+# Render Blueprint: GitHub 연결 후 New > Blueprint 로 이 파일을 선택하면 생성된다.
 services:
   - type: web
-    name: obsessive-calendar-api
-    runtime: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    name: obsessive-calendar
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
     healthCheckPath: /health
     envVars:
-      - key: DATABASE_URL
+      - key: DATABASE_URL        # Supabase > Connect > Session pooler URI (비밀번호 채워서)
         sync: false
-      - key: JWT_SECRET
-        generateValue: true
-      - key: VAPID_PUBLIC_KEY
+      - key: VAPID_PUBLIC_KEY    # backend/.env 와 같은 값 (바꾸면 기존 알림 구독이 끊김)
         sync: false
       - key: VAPID_PRIVATE_KEY
         sync: false
+      - key: JWT_SECRET
+        generateValue: true
       - key: VAPID_CLAIMS_EMAIL
         value: mailto:admin@obsessive-calendar.app
-      - key: CORS_ORIGINS
-        sync: false
       - key: ENABLE_SCHEDULER
         value: "true"
       - key: TRUSTED_PROXY_COUNT

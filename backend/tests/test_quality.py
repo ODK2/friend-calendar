@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
-os.environ.setdefault("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'test_obsessive_calendar.db'}")
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{BACKEND_DIR / 'test_obsessive_calendar.db'}"
 os.environ.setdefault("ENABLE_SCHEDULER", "false")
 
 from app.database import Base, SessionLocal, engine  # noqa: E402

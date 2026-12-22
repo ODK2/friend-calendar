@@ -10,12 +10,16 @@ database_url = settings.database_url
 if database_url.startswith("postgres://"):
     database_url = database_url.replace("postgres://", "postgresql://", 1)
 
-connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+is_sqlite = database_url.startswith("sqlite")
+connect_args = {"check_same_thread": False} if is_sqlite else {}
+# Supabase 무료 Session pooler는 동시 접속이 15개 안팎이라 풀을 작게 잡는다 (친구 모임 규모엔 충분)
+pool_args = {} if is_sqlite else {"pool_size": 5, "max_overflow": 5, "pool_recycle": 300}
 
 engine = create_engine(
     database_url,
     connect_args=connect_args,
     pool_pre_ping=True,
+    **pool_args,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -57,3 +61,9 @@ def apply_lightweight_migrations() -> None:
             for name, ddl_type in columns.items():
                 if name not in present:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl_type}"))
+
+        # Supabase는 public 테이블을 anon 키 REST API로 노출한다. RLS를 켜두면(정책 없음) 그 경로는 막히고,
+        # 테이블 소유자로 접속하는 이 서버는 영향 없다. 매 기동마다 실행해도 안전(idempotent).
+        if engine.dialect.name == "postgresql":
+            for table in Base.metadata.sorted_tables:
+                conn.execute(text(f"ALTER TABLE {table.name} ENABLE ROW LEVEL SECURITY"))

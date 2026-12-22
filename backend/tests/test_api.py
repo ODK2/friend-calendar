@@ -15,7 +15,8 @@ TEST_DB = BACKEND_DIR / "test_obsessive_calendar.db"
 if TEST_DB.exists():
     TEST_DB.unlink()
 
-os.environ["DATABASE_URL"] = f"sqlite:///{TEST_DB}"
+# TEST_DATABASE_URL=postgresql://... 로 운영과 같은 Postgres에서도 돌릴 수 있다
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or f"sqlite:///{TEST_DB}"
 os.environ["ENABLE_SCHEDULER"] = "false"
 
 from app.database import Base, SessionLocal, engine  # noqa: E402

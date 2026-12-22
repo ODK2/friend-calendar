@@ -58,8 +58,11 @@ npm run dev
 
 ## 0원 무료 배포 가이드
 
-1. **Supabase (PostgreSQL):** 새 프로젝트 생성 → SQL Editor에서 [`supabase_schema.sql`](./supabase_schema.sql) 실행 → Connection String을 `DATABASE_URL`에 복사
-2. **Render (백엔드):** GitHub 연결 → [`render.yaml`](./render.yaml) 기반 Web Service 배포 → 환경변수(`DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CORS_ORIGINS`) 입력 (`TRUSTED_PROXY_COUNT=1`은 render.yaml에 포함, 레이트 리밋 IP 판별용)
-3. **UptimeRobot / Cron-job.org:** 10분마다 `GET https://<render-url>/health` 호출 등록 (무료 서버 슬립 방지)
-4. **Vercel (프론트엔드):** `frontend/` 루트로 배포 → 환경변수 `VITE_API_BASE_URL=https://<render-url>` 입력
-5. **친구들 설치:** Vercel 주소를 단톡방에 공유 → iOS Safari / Android Chrome에서 **[홈 화면에 추가]** 후 알림 켜기
+서버 하나(Render)가 화면과 API를 같이 서빙하고, DB만 Supabase를 씁니다. Vercel은 필요 없습니다.
+
+1. **Supabase (PostgreSQL):** 새 프로젝트 생성 (리전: Seoul) → 상단 **Connect** → **Session pooler** URI 복사 후 `[YOUR-PASSWORD]`를 DB 비밀번호로 교체
+   - 테이블은 서버가 처음 뜰 때 자동 생성(+RLS 활성화)됩니다. 미리 만들고 싶으면 SQL Editor에서 [`supabase_schema.sql`](./supabase_schema.sql) 실행 (모델에서 자동 생성: `backend/scripts/gen_supabase_schema.py`)
+   - Direct connection은 IPv6 전용이라 Render에서 접속이 안 됩니다. 반드시 Session pooler 주소를 쓰세요.
+2. **Render:** GitHub 연결 → **New > Blueprint** → 이 저장소 선택 ([`render.yaml`](./render.yaml), Docker) → `DATABASE_URL`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` 입력 (VAPID는 `backend/.env`와 같은 값)
+3. **cron-job.org (무료):** 10분마다 `GET https://<render-url>/health` 등록. 무료 서버는 15분간 요청이 없으면 잠들어서 18:00 취조가 안 울립니다.
+4. **친구들 설치:** Render 주소를 단톡방에 공유 → iOS Safari / Android Chrome에서 **[홈 화면에 추가]** 후 알림 켜기
