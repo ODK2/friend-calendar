@@ -3,10 +3,12 @@ import { ArrowLeft, Clock, Flame, Siren, X } from 'lucide-react';
 import { api } from '../api/client';
 
 const LATE_TIMES = ['20:00', '20:30', '21:00', '21:30', '22:00'];
+const OVERTIME_TIMES = ['19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00', '22:30'];
 
 export default function InterrogateModal({ open, roomId, onClose, onCompleted, onToast }) {
-  const [step, setStep] = useState('step1'); // step1 | no_plan | has_plan | male_check | preview
+  const [step, setStep] = useState('step1'); // step1 | no_plan | has_plan | male_check | overtime | preview
   const [selectedTime, setSelectedTime] = useState('20:00');
+  const [overtimeTime, setOvertimeTime] = useState('20:00');
   const [previewText, setPreviewText] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -15,6 +17,7 @@ export default function InterrogateModal({ open, roomId, onClose, onCompleted, o
   const resetAndClose = () => {
     setStep('step1');
     setSelectedTime('20:00');
+    setOvertimeTime('20:00');
     setPreviewText('');
     setSubmitting(false);
     onClose();
@@ -86,7 +89,7 @@ export default function InterrogateModal({ open, roomId, onClose, onCompleted, o
                 )}
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-red-50 border border-red-200 px-3 py-1 text-xs font-extrabold text-red-600">
                   <Siren className="w-3.5 h-3.5" />
-                  퇴근 3분 전 긴급 취조
+                  오늘 저녁 취조
                 </div>
               </div>
               <button
@@ -102,7 +105,7 @@ export default function InterrogateModal({ open, roomId, onClose, onCompleted, o
             {step === 'step1' && (
               <div className="space-y-4">
                 <h2 className="text-xl font-black leading-snug text-slate-900">
-                  야 퇴근 3분 전이다.
+                  야 취조 시간이다.
                   <br />
                   오늘 저녁 약속 있냐? 3초 안에 불어라.
                 </h2>
@@ -125,7 +128,69 @@ export default function InterrogateModal({ open, roomId, onClose, onCompleted, o
                     <span className="text-2xl">👀</span>
                     <span className="text-base font-extrabold text-red-600">있음 (선약)</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => setStep('overtime')}
+                    className="col-span-2 py-3.5 rounded-2xl border-2 border-violet-200 bg-violet-50 hover:bg-violet-100 active:scale-[0.99] transition flex items-center justify-center gap-2"
+                  >
+                    <span className="text-xl">🏢</span>
+                    <span className="text-base font-extrabold text-violet-700">아직 일하는 중 (야근)</span>
+                  </button>
                 </div>
+              </div>
+            )}
+
+            {step === 'overtime' && (
+              <div className="space-y-3">
+                <h2 className="text-xl font-black leading-snug text-slate-900">
+                  야근이냐? 고생한다.
+                  <br />
+                  몇 시에 튀어올 수 있냐?
+                </h2>
+                <div className="rounded-2xl border-2 border-violet-200 bg-violet-50/70 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-violet-900">
+                      <Clock className="w-3.5 h-3.5 text-violet-600" />
+                      합류 가능 시간
+                    </span>
+                    <span className="text-[11px] font-bold text-violet-700">{overtimeTime} 선택됨</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {OVERTIME_TIMES.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        aria-pressed={overtimeTime === t}
+                        onClick={() => setOvertimeTime(t)}
+                        className={`py-2 rounded-xl text-xs font-extrabold border transition ${
+                          overtimeTime === t
+                            ? 'border-violet-500 bg-violet-500 text-white shadow-sm'
+                            : 'border-violet-200 bg-white text-violet-900 hover:bg-violet-100'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => submitChoice(false, 'overtime', overtimeTime)}
+                    className="w-full py-2.5 rounded-xl bg-violet-500 hover:bg-violet-600 active:scale-[0.99] text-white font-extrabold text-xs transition"
+                  >
+                    {overtimeTime}에 합류로 박제하기 →
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => submitChoice(false, 'overtime_no')}
+                  className="w-full py-3.5 px-4 rounded-2xl border border-slate-200 bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-700 font-bold text-sm flex items-center justify-between"
+                >
+                  <span>⚫ 오늘은 못 감 (회사에 갇힘)</span>
+                  <span>→</span>
+                </button>
               </div>
             )}
 
@@ -143,7 +208,7 @@ export default function InterrogateModal({ open, roomId, onClose, onCompleted, o
                     onClick={() => submitChoice(false, 'immediate')}
                     className="w-full py-3.5 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-600 active:scale-[0.99] text-white font-extrabold text-sm flex items-center justify-between shadow-sm"
                   >
-                    <span>🟢 바로 가능 (퇴근 즉시 칼 접속)</span>
+                    <span>🟢 바로 가능 (끝나면 즉시 칼 접속)</span>
                     <span>→</span>
                   </button>
 

@@ -72,7 +72,7 @@ export default function OnboardingModal({ onAuthenticated, onToast, initialInvit
         </div>
         <h1 className="text-3xl font-black tracking-tight text-slate-900">집착 캘린더</h1>
         <p className="text-sm font-medium text-slate-500">
-          퇴근 3분 전 자동 취조 &amp; 핵불닭맛 투표 집착 알림
+          매일 저녁 단체 취조 &amp; 핵불닭맛 투표 집착 알림
         </p>
       </div>
 

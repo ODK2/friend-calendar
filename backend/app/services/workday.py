@@ -1,4 +1,5 @@
-"""근무 루틴(고정형 / 교대·자유형)과 예외 일정(off/busy/work), 야간 퇴근 판정 공통 헬퍼."""
+"""근무 루틴(고정형 / 교대·자유형)과 예외 일정(off/busy/work) 판정, 방 취조 시각 공통 헬퍼.
+근무표는 투표 날짜 추천/공유 캘린더에 쓰이고, 취조 시각은 방 설정(평일/주말)으로 정해진다."""
 
 from datetime import date, datetime, time, timedelta
 from typing import Dict, Optional, Tuple
@@ -13,13 +14,6 @@ def is_overnight_shift(ws: Optional[WorkSchedule]) -> bool:
     if not ws:
         return False
     return ws.end_time < ws.start_time
-
-
-def is_late_or_night_end(ws: Optional[WorkSchedule]) -> bool:
-    """밤 23:00 이후 또는 새벽 08:00 이전 퇴근인지 여부 (매너 타임 예외 대상)."""
-    if not ws:
-        return False
-    return ws.end_time >= time(23, 0) or ws.end_time < time(8, 0)
 
 
 def is_working_on_date(ws: Optional[WorkSchedule], exc_type: Optional[str], target_date: date) -> bool:
@@ -76,17 +70,10 @@ def resolve_member_evening_availability(
     return {"status": "off", "free_after": time(10, 0)}
 
 
-def get_interrogation_trigger_for_work_date(
-    ws: WorkSchedule, work_date: date
-) -> Tuple[datetime, date]:
-    """특정 근무일(work_date)에 대한 퇴근 3분 전 취조 시각과 기록용 target_date를 계산한다.
-    target_date는 '취조가 울리는 날'이다. "오늘 저녁 약속 있냐?"의 '오늘'이 그날이기 때문.
-    - 주간 근무 (예: 09:00~18:00): work_date 17:57 -> work_date
-    - 밤 11시 이후 퇴근 (예: 14:00~23:30): work_date 23:27 -> work_date
-    - 자정 넘는 야간조 (예: 22:00~07:00): (work_date + 1일) 06:57 -> work_date + 1일
-    - 00:00 퇴근 야간조 (예: 15:00~00:00): work_date 23:57 -> work_date
-    """
-    end_date = work_date + timedelta(days=1) if is_overnight_shift(ws) else work_date
-    end_dt = datetime.combine(end_date, ws.end_time, tzinfo=KST)
-    trigger_dt = end_dt - timedelta(minutes=3)
-    return trigger_dt, trigger_dt.date()
+def room_interrogation_time(room, day: date) -> time:
+    """그 방의 그날 취조 시각 (토·일은 주말 시각)."""
+    raw = (room.interrogate_weekend if day.weekday() >= 5 else room.interrogate_weekday) or (
+        "12:00" if day.weekday() >= 5 else "18:00"
+    )
+    hh, mm = raw.split(":")
+    return time(int(hh), int(mm))

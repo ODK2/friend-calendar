@@ -123,56 +123,24 @@ def test_matcher_skips_today_when_time_already_passed(c):
     assert any(s["date"] == early.date().isoformat() for s in slots)
 
 
-def test_shift_and_night_worker_interrogation_and_matcher(c):
-    from datetime import date, time
-    from app.models import WorkSchedule
-    from app.services.scheduler import run_interrogation_triggers, tick_scheduler
+def test_night_shift_excluded_from_evening_matcher(c):
+    """야간 근무일엔 저녁 약속 가능 인원에서 빠져야 한다 (근무표 = 투표 날짜 추천용)."""
+    from datetime import date
 
     a, b, _ = setup_room(c)
-    # b는 교대·자유형, 기본 요일 비우고 달력 'work' 지정 + 밤 11:30 퇴근 (23:27 취조)
     res_ws = c.put(
         "/api/schedule/base",
         headers=H(b["token"]),
-        json={"schedule_type": "shift", "work_days": [], "start_time": "14:30", "end_time": "23:30"},
+        json={"schedule_type": "shift", "work_days": [], "start_time": "22:00", "end_time": "07:00"},
     )
     assert res_ws.status_code == 200
-    assert res_ws.json()["interrogation_time"] == "23:27"
-
-    work_day = date(2026, 12, 22)
-    ex = c.post(
-        "/api/schedule/exception",
-        headers=H(b["token"]),
-        json={"target_date": work_day.isoformat(), "type": "work"},
-    )
-    assert ex.status_code == 200 and ex.json()["type"] == "work"
-
-    # 1) 밤 11시 이후(23:27)여도 매너 타임에 막히지 않고 본인 퇴근 3분 전 취조가 발송돼야 함
-    db = SessionLocal()
-    try:
-        with patch("app.services.scheduler.send_push_to_users") as mock_push:
-            with patch("app.services.scheduler.now_kst", return_value=datetime(2026, 12, 22, 23, 27, tzinfo=KST)):
-                tick_scheduler()
-            sent_users = [call.args[1] for call in mock_push.call_args_list]
-            assert [b["user"]["id"]] in sent_users
-
-        # 2) 야간조(22:00~07:00)는 어제 출근 -> 오늘 06:57 퇴근 취조 발송 확인
-        ws_b = db.query(WorkSchedule).filter(WorkSchedule.user_id == b["user"]["id"]).first()
-        ws_b.start_time = time(22, 0)
-        ws_b.end_time = time(7, 0)
-        db.commit()
-    finally:
-        db.close()
+    assert "interrogation_time" not in res_ws.json()
 
     night_day = date(2026, 12, 23)
-    c.post("/api/schedule/exception", headers=H(b["token"]), json={"target_date": night_day.isoformat(), "type": "work"})
+    ex = c.post("/api/schedule/exception", headers=H(b["token"]), json={"target_date": night_day.isoformat(), "type": "work"})
+    assert ex.status_code == 200 and ex.json()["type"] == "work"
     db = SessionLocal()
     try:
-        with patch("app.services.scheduler.send_push_to_users") as mock_night:
-            run_interrogation_triggers(db, datetime(2026, 12, 24, 6, 57, tzinfo=KST))
-            sent_users = [call.args[1] for call in mock_night.call_args_list]
-            assert [b["user"]["id"]] in sent_users
-
-        # 3) 야간 근무일(night_day)에는 b가 저녁 약속 가능 인원에서 제외되어야 함
         with patch.object(matcher, "today_kst", return_value=night_day), patch.object(
             matcher, "now_kst", return_value=datetime(2026, 12, 23, 9, 0, tzinfo=KST)
         ):
@@ -243,15 +211,14 @@ def test_recommendations_are_diversified_not_5_consecutive_days(c):
     assert all((t_dates[i + 1] - t_dates[i]).days >= 2 for i in range(len(t_dates) - 1))
 
 
-def _answer_at(c, token, room_id, when):
+def _answer_at(c, token, room_id, when, choice="immediate", selected_time=None, has_plan=False):
+    body = {"room_id": room_id, "has_plan": has_plan, "detail_choice": choice}
+    if selected_time:
+        body["selected_time"] = selected_time
     with patch("app.routers.interrogation.now_kst", return_value=when), patch(
         "app.routers.interrogation.today_kst", return_value=when.date()
     ):
-        return c.post(
-            "/api/interrogate/answer",
-            headers=H(token),
-            json={"room_id": room_id, "has_plan": False, "detail_choice": "immediate"},
-        )
+        return c.post("/api/interrogate/answer", headers=H(token), json=body)
 
 
 def _retry_pushes(user_id, times):
@@ -263,49 +230,37 @@ def _retry_pushes(user_id, times):
         for t in times:
             with patch("app.services.scheduler.send_push_to_users") as mp:
                 run_interrogation_triggers(db, t)
-            sent += [call.kwargs.get("title", "") for call in mp.call_args_list if call.args[1] == [user_id]]
+            sent += [call.kwargs.get("title", "") for call in mp.call_args_list if user_id in call.args[1]]
     finally:
         db.close()
     return sent
 
 
-@pytest.mark.parametrize(
-    "start,end,trigger,answer",
-    [
-        # 야간조: 22:00 출근 -> 다음날 07:00 퇴근, 06:57 취조, 06:59 답변
-        ("22:00", "07:00", datetime(2027, 1, 13, 6, 57), datetime(2027, 1, 13, 6, 59)),
-        # 심야 퇴근: 23:30 퇴근, 23:27 취조, 자정 넘어 00:05 답변
-        ("14:30", "23:30", datetime(2027, 1, 12, 23, 27), datetime(2027, 1, 13, 0, 5)),
-    ],
-)
-def test_night_worker_answer_stops_chase(c, start, end, trigger, answer):
-    """야간/심야 퇴근자가 답했는데도 '미응답 추격 -> 연락 두절' 처리되면 안 된다."""
+def test_answer_stops_chase(c):
+    """답했는데도 '미응답 추격 -> 연락 두절' 처리되면 안 된다."""
     from app.models import DailyInterrogation
 
     a, b, _ = setup_room(c)
     uid = b["user"]["id"]
-    c.put("/api/schedule/base", headers=H(b["token"]),
-          json={"schedule_type": "shift", "work_days": [1, 2, 3, 4, 5, 6, 7], "start_time": start, "end_time": end})
-    trigger, answer = trigger.replace(tzinfo=KST), answer.replace(tzinfo=KST)
+    trigger = datetime(2027, 1, 13, 18, 0, tzinfo=KST)  # 수요일
 
     first = _retry_pushes(uid, [trigger])
     assert any("취조 시작" in t for t in first)
 
-    res = _answer_at(c, b["token"], a["room"]["id"], answer)
+    res = _answer_at(c, b["token"], a["room"]["id"], trigger + timedelta(minutes=2))
     assert res.status_code == 200
 
     chase = _retry_pushes(uid, [trigger + timedelta(minutes=m) for m in (11, 31, 61, 90)])
+    chase = [t for t in chase if "집합 현황" not in t]  # 방 요약은 모두에게 가는 게 정상
     assert chase == [], f"답했는데 추격 푸시: {chase}"
 
     db = SessionLocal()
     try:
         recs = db.query(DailyInterrogation).filter(DailyInterrogation.user_id == uid).all()
         assert recs and all(r.answered_at is not None for r in recs)
-        assert not any("연락 두절" in (r.status_text or "") or "잠수" in (r.status_text or "") for r in recs if r.answered_at is None)
     finally:
         db.close()
 
-    # 친구들이 보는 박제판(취조가 울린 날 기준)에 답변이 보여야 함
     with patch("app.routers.interrogation.today_kst", return_value=trigger.date()), patch(
         "app.routers.interrogation.now_kst", return_value=trigger + timedelta(minutes=5)
     ):
@@ -352,3 +307,132 @@ def test_concurrent_exception_writes_do_not_500(c):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert codes and all(code == 200 for code in codes), codes
+
+
+def _two_rooms(c):
+    """갑·을·병 방 + 갑·을 둘째 방 (여러 방이어도 사람당 1번만 푸시되는지 확인용)."""
+    a, b, k = setup_room(c)
+    r2 = c.post("/api/rooms", headers=H(a["token"]), json={"name": f"둘째방{_seq[0]}"}).json()
+    c.post("/api/rooms/join", headers=H(b["token"]), json={"invite_code": r2["invite_code"]})
+    return a, b, k, r2
+
+
+def _pushes_at(times, only=None):
+    """각 시각에 스케줄러를 돌리고 (받는 사람 목록, 제목, 본문) 기록을 돌려준다.
+    only: 이 테스트의 사용자 id 집합. 공용 테스트 DB의 다른 사용자 알림은 걸러낸다."""
+    from app.services.scheduler import run_interrogation_triggers
+
+    out = []
+    db = SessionLocal()
+    try:
+        for t in times:
+            with patch("app.services.scheduler.send_push_to_users") as mp:
+                run_interrogation_triggers(db, t)
+            out += [
+                (tuple(call.args[1]), call.kwargs.get("title", ""), call.kwargs.get("body", ""))
+                for call in mp.call_args_list
+            ]
+    finally:
+        db.close()
+    if only is not None:
+        out = [p for p in out if set(p[0]) <= only]
+    return out
+
+
+def _ids(*users):
+    return {u["user"]["id"] for u in users}
+
+
+def _starts(pushes):
+    return sorted(uid for to, title, _ in pushes if "취조 시작" in title for uid in to)
+
+
+def test_room_time_weekday_weekend_and_one_push_per_user(c):
+    a, b, k, r2 = _two_rooms(c)
+    ids = _ids(a, b, k)
+    # 둘째 방은 평일 19:00으로 변경 -> 을은 18:00에 이미 받았으니 19:00엔 푸시 없음
+    res = c.patch(f"/api/rooms/{r2['id']}/settings", headers=H(b["token"]),
+                  json={"interrogate_weekday": "19:00", "interrogate_weekend": "12:00"})
+    assert res.status_code == 200
+
+    wed = datetime(2027, 3, 3, 0, 0, tzinfo=KST)  # 수요일
+    assert _starts(_pushes_at([wed.replace(hour=17, minute=59)], only=ids)) == []
+    at18 = _pushes_at([wed.replace(hour=18), wed.replace(hour=18, minute=1)], only=ids)
+    assert _starts(at18) == sorted(ids)  # 늦게 끝나는 사람 포함 전원 동시, 재실행해도 1번씩
+    at19 = _pushes_at([wed.replace(hour=19)], only=ids)
+    assert _starts(at19) == []  # 갑·을은 둘째 방 취조 기록만 생기고 푸시는 없음
+
+    from app.models import DailyInterrogation
+    db = SessionLocal()
+    try:
+        n = db.query(DailyInterrogation).filter(
+            DailyInterrogation.room_id == r2["id"], DailyInterrogation.target_date == wed.date()
+        ).count()
+        assert n == 2
+    finally:
+        db.close()
+
+    sat = datetime(2027, 3, 6, 0, 0, tzinfo=KST)  # 토요일: 기본 12:00
+    assert _starts(_pushes_at([sat.replace(hour=11, minute=59)], only=ids)) == []
+    assert _starts(_pushes_at([sat.replace(hour=12)], only=ids)) == sorted(ids)
+    assert _starts(_pushes_at([sat.replace(hour=18)], only=ids)) == []
+
+
+def test_room_settings_validation_and_membership(c):
+    a, b, k = setup_room(c)
+    rid = a["room"]["id"]
+    assert a["room"]["interrogate_weekday"] == "18:00"
+    assert a["room"]["interrogate_weekend"] == "12:00"
+    for bad in ("18:15", "23:00", "07:30", "1800", ""):
+        r = c.patch(f"/api/rooms/{rid}/settings", headers=H(a["token"]),
+                    json={"interrogate_weekday": bad, "interrogate_weekend": "12:00"})
+        assert r.status_code == 422, bad
+    outsider = c.post("/api/auth/join", json={"nickname": "외부인", "room_name": f"남의방{_seq[0]}", "pin": "4444"}).json()
+    r = c.patch(f"/api/rooms/{rid}/settings", headers=H(outsider["token"]),
+                json={"interrogate_weekday": "20:00", "interrogate_weekend": "13:00"})
+    assert r.status_code == 403
+    r = c.patch(f"/api/rooms/{rid}/settings", headers=H(k["token"]),
+                json={"interrogate_weekday": "20:30", "interrogate_weekend": "13:00"})
+    assert r.status_code == 200
+    assert r.json()["interrogate_weekday"] == "20:30" and r.json()["interrogate_weekend"] == "13:00"
+
+
+def test_overtime_answer_and_room_summary(c):
+    a, b, k = setup_room(c)
+    rid = a["room"]["id"]
+    ids = _ids(a, b, k)
+    t0 = datetime(2027, 3, 10, 18, 0, tzinfo=KST)  # 수요일
+    _pushes_at([t0], only=ids)
+
+    assert _answer_at(c, a["token"], rid, t0 + timedelta(minutes=1)).status_code == 200
+    # 야근: 합류 시각 / 못 옴. '약속 있음'으로 보내면 거절
+    assert _answer_at(c, b["token"], rid, t0 + timedelta(minutes=2), "overtime", "21:00", has_plan=True).status_code == 400
+    r = _answer_at(c, b["token"], rid, t0 + timedelta(minutes=2), "overtime", "21:00")
+    assert r.status_code == 200 and "21:00" in r.json()["status_text"] and "야근" in r.json()["status_text"]
+
+    early = _pushes_at([t0 + timedelta(minutes=29)], only=ids)
+    assert not [p for p in early if "집합 현황" in p[1]]
+    summary = _pushes_at([t0 + timedelta(minutes=30), t0 + timedelta(minutes=31)], only=ids)
+    summary = [p for p in summary if "집합 현황" in p[1]]
+    assert len(summary) == 1, summary  # 재실행해도 1번
+    to, _, body = summary[0]
+    assert set(to) == ids
+    assert "✅ 참전 2: 갑(바로), 을(야근 후 21:00)" in body
+    assert "💀 무응답: 병" in body
+
+    # 야근 때문에 못 옴 -> 불참
+    assert _answer_at(c, k["token"], rid, t0 + timedelta(minutes=40), "overtime_no").status_code == 200
+    from app.services.scheduler import build_room_summary
+    db = SessionLocal()
+    try:
+        assert "❌ 불참 1: 병(야근)" in build_room_summary(db, rid, t0.date())
+    finally:
+        db.close()
+
+
+def test_summary_skips_solo_room(c):
+    solo = c.post("/api/auth/join", json={"nickname": "혼밥", "room_name": f"혼자방{_seq[0]}", "pin": "6666"}).json()
+    t0 = datetime(2027, 3, 11, 18, 0, tzinfo=KST)
+    pushes = _pushes_at([t0, t0 + timedelta(minutes=30)], only=_ids(solo))
+    assert _starts(pushes) == [solo["user"]["id"]]
+    assert not [p for p in pushes if "집합 현황" in p[1]]

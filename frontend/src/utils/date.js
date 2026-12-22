@@ -41,3 +41,12 @@ export function formatCountdown(deadlineIso, doneText = '마감됨') {
   if (hours >= 24) return `${Math.floor(hours / 24)}일 ${hours % 24}시간 남음`;
   return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+// 공유 글용 남은 시간: '2일 3시간', '4시간 59분', '12분'
+export function formatRemainingKo(deadlineIso) {
+  const mins = Math.max(0, Math.floor((new Date(deadlineIso).getTime() - Date.now()) / 60000));
+  const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60), m = mins % 60;
+  if (d > 0) return `${d}일 ${h}시간`;
+  if (h > 0) return `${h}시간 ${m}분`;
+  return `${m}분`;
+}

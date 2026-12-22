@@ -1,5 +1,6 @@
 import logging
-from datetime import datetime, timedelta
+import re
+from datetime import date, datetime, time, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy import or_
@@ -13,10 +14,9 @@ from app.models import (
     EventVote,
     KST,
     NotificationLog,
+    Room,
     RoomMember,
-    ScheduleException,
     User,
-    WorkSchedule,
     now_kst,
 )
 from app.services.results import closed_push_body
@@ -25,12 +25,10 @@ from app.services.messages import (
     get_initial_interrogation_message,
     get_interrogation_status_text,
     get_retry_message,
+    load_messages,
 )
 from app.services.webpush import send_push_to_users
-from app.services.workday import (
-    get_interrogation_trigger_for_work_date,
-    is_working_on_date,
-)
+from app.services.workday import room_interrogation_time
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +36,8 @@ _scheduler: BackgroundScheduler | None = None
 
 # 트리거 시각을 놓쳤을 때(서버 슬립/재시작/tick 지연) 늦게라도 발송하는 허용 범위
 INTERROGATION_CATCHUP = timedelta(minutes=60)
+# 취조 후 방 전체 '집합 현황' 요약을 보내는 시점
+SUMMARY_DELAY = timedelta(minutes=30)
 # 미응답 추격 단계: (취조 시작 후 경과 분, 단계)
 RETRY_STEPS = [(60, 3), (30, 2), (10, 1)]
 # 마감 알림 단계: (남은 초, 플래그 속성, 메시지 키, 제목)
@@ -74,71 +74,54 @@ def claim_notification(db: Session, key: str) -> bool:
 
 
 def run_interrogation_triggers(db: Session, now: datetime) -> None:
-    """1. 퇴근 3분 전 취조 트리거 & 2. 취조 미응답 추격 트리거 (+10/+30/+60분).
-    교대·자유형('work' 예외 포함)과 밤 11시 이후/야간조 퇴근자도 본인 퇴근 3분 전에 정상 발송한다."""
+    """1. 방별 취조 시각(평일 18:00 / 주말 12:00 기본)에 방 전원 동시 취조
+    2. 미응답 추격 (+10/+30/+60분, 본인에게만)
+    3. 취조 30분 뒤 방 전체에 '오늘 저녁 집합 현황' 요약 1회."""
     today = now.date()
     yesterday = today - timedelta(days=1)
 
-    # 어제·오늘 예외 일정 한 번에 로드 (야간조는 어제 출근 -> 오늘 새벽 퇴근 가능)
-    exc_map = {
-        (e.user_id, e.target_date): e.type
-        for e in db.query(ScheduleException)
-        .filter(ScheduleException.target_date.in_([yesterday, today]))
-        .all()
-    }
-
-    # --- 1) 퇴근 3분 전 최초 취조 (트리거 시각 ~ +60분 사이면 늦게라도 1회 발송) ---
-    for ws in db.query(WorkSchedule).all():
-        for work_date in (yesterday, today):
-            exc_type = exc_map.get((ws.user_id, work_date))
-            if not is_working_on_date(ws, exc_type, work_date):
-                continue
-
-            trigger_dt, record_date = get_interrogation_trigger_for_work_date(ws, work_date)
-            if not (trigger_dt <= now < trigger_dt + INTERROGATION_CATCHUP):
-                continue
-            if not claim_notification(db, f"interrogate:{ws.user_id}:{record_date.isoformat()}"):
-                continue
-
-            existing_rooms = {
-                rid
-                for (rid,) in db.query(DailyInterrogation.room_id)
-                .filter(
-                    DailyInterrogation.user_id == ws.user_id,
-                    DailyInterrogation.target_date == record_date,
+    # --- 1) 방 전원 동시 취조 (시각 ~ +60분 사이면 늦게라도 1회 발송) ---
+    for room in db.query(Room).all():
+        trigger_dt = datetime.combine(today, room_interrogation_time(room, today), tzinfo=KST)
+        if not (trigger_dt <= now < trigger_dt + INTERROGATION_CATCHUP):
+            continue
+        member_ids = [uid for (uid,) in db.query(RoomMember.user_id).filter(RoomMember.room_id == room.id).all()]
+        existing = {
+            uid
+            for (uid,) in db.query(DailyInterrogation.user_id)
+            .filter(DailyInterrogation.room_id == room.id, DailyInterrogation.target_date == today)
+            .all()
+        }
+        new_ids = [uid for uid in member_ids if uid not in existing]
+        if not new_ids:
+            continue
+        for uid in new_ids:
+            db.add(
+                DailyInterrogation(
+                    user_id=uid,
+                    room_id=room.id,
+                    target_date=today,
+                    retry_count=0,
+                    created_at=now,
+                    last_notified_at=now,
                 )
-                .all()
-            }
-            created_any = False
-            for m in db.query(RoomMember).filter(RoomMember.user_id == ws.user_id).all():
-                if m.room_id in existing_rooms:
-                    continue
-                db.add(
-                    DailyInterrogation(
-                        user_id=ws.user_id,
-                        room_id=m.room_id,
-                        target_date=record_date,
-                        retry_count=0,
-                        created_at=now,
-                        last_notified_at=now,
-                    )
-                )
-                created_any = True
-            if not created_any:
-                continue
-            try:
-                db.commit()
-            except IntegrityError:
-                # 같은 순간 사용자가 직접 응답해 레코드가 생긴 경우
-                db.rollback()
-                continue
+            )
+        try:
+            db.commit()
+        except IntegrityError:
+            # 같은 순간 직접 응답해 레코드가 생긴 경우: 다음 tick에 나머지 처리
+            db.rollback()
+            continue
+        # 방이 여러 개여도 사람당 하루 1번만 푸시 (답은 모든 방에 한꺼번에 박제됨)
+        push_ids = [uid for uid in new_ids if claim_notification(db, f"interrogate:{uid}:{today.isoformat()}")]
+        if push_ids:
             send_push_to_users(
                 db,
-                [ws.user_id],
-                title="🔥 퇴근 3분 전 취조 시작",
+                push_ids,
+                title="🔥 오늘 저녁 취조 시작",
                 body=get_initial_interrogation_message(),
-                url="/?interrogate=1",
-                tag=f"interrogate-{record_date.isoformat()}",
+                url=f"/?interrogate=1&room={room.id}",
+                tag=f"interrogate-{today.isoformat()}",
             )
 
     # --- 2) 미응답 추격 (+10분, +30분, +60분) ---
@@ -177,6 +160,74 @@ def run_interrogation_triggers(db: Session, now: datetime) -> None:
                 url="/?interrogate=1",
                 tag=f"interrogate-retry-{target_step}-{rec_date_str}",
             )
+
+
+    # --- 3) 취조 30분 뒤 방 전체에 집합 현황 요약 1회 ---
+    for room in db.query(Room).all():
+        summary_dt = datetime.combine(today, room_interrogation_time(room, today), tzinfo=KST) + SUMMARY_DELAY
+        if not (summary_dt <= now < summary_dt + INTERROGATION_CATCHUP):
+            continue
+        member_ids = [uid for (uid,) in db.query(RoomMember.user_id).filter(RoomMember.room_id == room.id).all()]
+        if len(member_ids) < 2:
+            continue  # 혼자 있는 방엔 요약 의미 없음
+        if not claim_notification(db, f"summary:{room.id}:{today.isoformat()}"):
+            continue
+        send_push_to_users(
+            db,
+            member_ids,
+            title=load_messages()["interrogation"]["summary_title"],
+            body=build_room_summary(db, room.id, today),
+            url=f"/?room={room.id}",
+            tag=f"summary-{room.id}-{today.isoformat()}",
+        )
+
+
+# 요약에 쓰는 선택지별 짧은 표시
+_JOIN_LABEL = {"immediate": "바로", "around_8pm": "{time}", "overtime": "야근 후 {time}"}
+_SKIP_LABEL = {
+    "rest_today": "쉰대",
+    "female": "여자 만나러 감🔥",
+    "male_with_female": "여자 낀 약속🚨",
+    "male_only": "남자끼리",
+    "overtime_no": "야근",
+}
+
+
+def build_room_summary(db: Session, room_id: str, day: date) -> str:
+    """'✅ 참전 2: 철수(바로), 민수(21:00) / ❌ 불참 1: 영희(쉰대) / 💀 무응답: 지훈'."""
+    members = (
+        db.query(User)
+        .join(RoomMember, RoomMember.user_id == User.id)
+        .filter(RoomMember.room_id == room_id)
+        .order_by(RoomMember.joined_at.asc())
+        .all()
+    )
+    recs = {
+        r.user_id: r
+        for r in db.query(DailyInterrogation)
+        .filter(DailyInterrogation.room_id == room_id, DailyInterrogation.target_date == day)
+        .all()
+    }
+    join, skip, ghost = [], [], []
+    for u in members:
+        r = recs.get(u.id)
+        if not r or not r.answered_at:
+            ghost.append(u.nickname)
+            continue
+        m = re.search(r"(\d{2}:\d{2})", r.status_text or "")
+        t = m.group(1) if m else "20:00"
+        if r.detail_choice in _JOIN_LABEL:
+            join.append(f"{u.nickname}({_JOIN_LABEL[r.detail_choice].format(time=t)})")
+        else:
+            skip.append(f"{u.nickname}({_SKIP_LABEL.get(r.detail_choice, '불참')})")
+    lines = []
+    if join:
+        lines.append(f"✅ 참전 {len(join)}: " + ", ".join(join))
+    if skip:
+        lines.append(f"❌ 불참 {len(skip)}: " + ", ".join(skip))
+    if ghost:
+        lines.append(f"💀 무응답: " + ", ".join(ghost))
+    return "\n".join(lines) or "아직 아무도 안 불었다."
 
 
 def run_event_deadline_triggers(db: Session, now: datetime) -> None:
@@ -288,10 +339,9 @@ def tick_scheduler() -> None:
     now = now_kst()
     db = SessionLocal()
     try:
-        # 본인 퇴근 3분 전 취조는 밤 11시 이후/야간 교대 퇴근자도 받을 수 있게 항상 실행한다.
-        run_interrogation_triggers(db, now)
-        # 투표 마감·생일 집착 알림은 밤 23:00 ~ 아침 08:00 매너 타임에는 보류한다.
+        # 모든 집착 알림은 밤 23:00 ~ 아침 08:00 매너 타임에는 보류한다.
         if not is_manner_time(now):
+            run_interrogation_triggers(db, now)
             run_event_deadline_triggers(db, now)
             run_birthday_d14_trigger(db, now)
     except Exception as exc:

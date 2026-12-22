@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VoteSkeleton } from '../components/Skeleton';
-import { formatCountdown } from '../utils/date';
+import { formatCountdown, formatRemainingKo } from '../utils/date';
+import { appUrl, shareOrCopy } from '../utils/share';
 
 const TYPE_BADGE = {
   lightning: { label: '⚡ 번개 / 식사', cls: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -99,6 +100,21 @@ export default function EventVote({
     } finally {
       setNudgingId(null);
     }
+  };
+
+  // 카톡 단톡방에 미투표자/잠수왕 박제 (링크 누르면 바로 이 투표로)
+  const handleShareToKakao = () => {
+    if (!activeEvent) return;
+    const names = activeEvent.non_voters.map((n) => n.nickname).join(', ');
+    const url = appUrl({ event: activeEvent.id, room: activeEvent.room_id });
+    let text;
+    if (activeEvent.status === 'open') {
+      text = `🗳️ [${activeEvent.title}] 마감까지 ${formatRemainingKo(activeEvent.deadline)} 남음\n안 찍은 사람: ${names}\n3초면 된다. 지금 찍어라 👇`;
+    } else {
+      const when = activeEvent.winning_slot ? `\n📅 확정: ${activeEvent.winning_slot.label}` : '';
+      text = `👑 [${activeEvent.title}] 잠수왕 발표: ${names}\n메뉴·장소 발언권 박탈${when}`;
+    }
+    return shareOrCopy({ title: activeEvent.title, text, url }, onToast);
   };
 
   const handleManualClose = async () => {
@@ -475,6 +491,16 @@ export default function EventVote({
                 {activeEvent.non_voters.length}명 미응답
               </span>
             </div>
+
+            {activeEvent.non_voters.length > 0 && (
+              <button
+                type="button"
+                onClick={handleShareToKakao}
+                className="w-full py-2.5 rounded-xl bg-yellow-300 hover:bg-yellow-400 text-xs font-black text-slate-900 inline-flex items-center justify-center gap-1.5 shadow-sm"
+              >
+                📢 {activeEvent.status === 'open' ? '안 찍은 사람 카톡 단톡방에 박제하기' : '잠수왕 카톡 단톡방에 발표하기'}
+              </button>
+            )}
 
             {activeEvent.non_voters.length === 0 ? (
               <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-3 text-center text-xs font-extrabold text-emerald-700">

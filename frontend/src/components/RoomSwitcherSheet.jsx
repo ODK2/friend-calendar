@@ -1,6 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Check, DoorOpen, KeyRound, Loader2, LogOut, PlusCircle, Users, X } from 'lucide-react';
+import { AlarmClock, Check, DoorOpen, KeyRound, Loader2, LogOut, PlusCircle, Users, X } from 'lucide-react';
 import { api } from '../api/client';
+
+// 방 취조 시각 선택지: 08:00 ~ 21:30, 30분 단위 (서버 검증과 동일)
+const ASK_TIMES = Array.from({ length: 28 }, (_, i) => {
+  const h = 8 + Math.floor(i / 2);
+  return `${String(h).padStart(2, '0')}:${i % 2 ? '30' : '00'}`;
+});
+
+const SELECT_CLS =
+  'w-full rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-bold text-slate-900 focus:bg-white focus:border-red-500 focus:outline-none';
 
 const INPUT_CLS =
   'flex-1 min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:border-red-500 focus:outline-none';
@@ -13,6 +22,7 @@ export default function RoomSwitcherSheet({
   onSwitchRoom,
   onLogout,
   onToast,
+  onRoomUpdated,
   initialInviteCode = '',
 }) {
   const [rooms, setRooms] = useState([]);
@@ -20,11 +30,19 @@ export default function RoomSwitcherSheet({
   const [busy, setBusy] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [newRoomName, setNewRoomName] = useState('');
+  const [askWeekday, setAskWeekday] = useState('18:00');
+  const [askWeekend, setAskWeekend] = useState('12:00');
 
   const refreshRooms = async () => {
     setLoading(true);
     try {
-      setRooms(await api.listMyRooms());
+      const list = await api.listMyRooms();
+      setRooms(list);
+      const cur = list.find((r) => r.id === currentRoomId);
+      if (cur) {
+        setAskWeekday(cur.interrogate_weekday || '18:00');
+        setAskWeekend(cur.interrogate_weekend || '12:00');
+      }
     } catch (err) {
       onToast?.(err.message || '모임방 목록을 불러오지 못했습니다.');
     } finally {
@@ -84,6 +102,30 @@ export default function RoomSwitcherSheet({
       if (ok) onClose();
     } catch (err) {
       onToast?.(err.message || '모임방 생성에 실패했습니다.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const currentRoom = rooms.find((r) => r.id === currentRoomId);
+  const askChanged =
+    !!currentRoom &&
+    (askWeekday !== (currentRoom.interrogate_weekday || '18:00') ||
+      askWeekend !== (currentRoom.interrogate_weekend || '12:00'));
+
+  const handleSaveAskTime = async () => {
+    if (!currentRoom || !askChanged) return;
+    setBusy(true);
+    try {
+      const updated = await api.updateRoomSettings(currentRoom.id, {
+        interrogate_weekday: askWeekday,
+        interrogate_weekend: askWeekend,
+      });
+      setRooms((prev) => prev.map((r) => (r.id === updated.id ? { ...r, ...updated } : r)));
+      onToast?.(`⏰ [${updated.name}] 취조 시각: 평일 ${updated.interrogate_weekday} · 주말 ${updated.interrogate_weekend}`);
+      onRoomUpdated?.();
+    } catch (err) {
+      onToast?.(err.message || '취조 시각 저장에 실패했습니다.');
     } finally {
       setBusy(false);
     }
@@ -186,6 +228,55 @@ export default function RoomSwitcherSheet({
             })
           )}
         </div>
+
+        {/* 현재 방 취조 시각 (방 전원 동시) */}
+        {currentRoom && (
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+              <AlarmClock className="w-3.5 h-3.5" /> [{currentRoom.name}] 취조 시각
+              <span className="font-normal text-slate-400">· 방 전원 동시</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-500">평일</span>
+                <select
+                  aria-label="평일 취조 시각"
+                  value={askWeekday}
+                  onChange={(e) => setAskWeekday(e.target.value)}
+                  className={SELECT_CLS}
+                >
+                  {ASK_TIMES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] font-semibold text-slate-500">주말</span>
+                <select
+                  aria-label="주말 취조 시각"
+                  value={askWeekend}
+                  onChange={(e) => setAskWeekend(e.target.value)}
+                  className={SELECT_CLS}
+                >
+                  {ASK_TIMES.map((t) => (
+                    <option key={t} value={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {askChanged && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSaveAskTime}
+                className="w-full py-2.5 rounded-xl bg-red-500 hover:bg-red-600 disabled:opacity-40 text-xs font-extrabold text-white"
+              >
+                취조 시각 저장 (방 전원에게 적용)
+              </button>
+            )}
+            <p className="text-[11px] text-slate-400">늦게 끝나는 사람도 같이 받고, 야근이면 합류 시간만 고르면 됩니다.</p>
+          </div>
+        )}
 
         {/* 초대코드로 다른 방 입장 */}
         <form onSubmit={handleJoin} className="mt-5 space-y-1.5">

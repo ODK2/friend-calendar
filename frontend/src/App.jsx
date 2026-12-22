@@ -418,6 +418,7 @@ export default function App() {
           }}
           onLogout={handleLogout}
           onToast={showToast}
+          onRoomUpdated={() => loadRoomData(room.id)}
         />
 
         <CreateEventModal

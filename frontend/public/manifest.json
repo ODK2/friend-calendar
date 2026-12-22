@@ -1,7 +1,7 @@
 {
   "name": "집착 캘린더 - 핵불닭 찐친 모임",
   "short_name": "집착캘린더",
-  "description": "퇴근 3분 전 자동 취조 & 핵불닭맛 투표 집착 알림",
+  "description": "매일 저녁 단체 취조 & 핵불닭맛 투표 집착 알림",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait",

@@ -46,7 +46,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="🔥 집착 캘린더 (Obsessive Calendar) API",
-    description="퇴근 3분 전 자동 취조 & 핵불닭맛 투표 집착 알림 0원 PWA 백엔드",
+    description="매일 저녁 자동 취조 & 핵불닭맛 투표 집착 알림 0원 PWA 백엔드",
     version="1.0.0",
     lifespan=lifespan,
     docs_url="/docs" if settings.enable_docs else None,

@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Clock,
   KeyRound,
-  Moon,
   RotateCcw,
   Send,
 } from 'lucide-react';
@@ -38,24 +37,6 @@ const SHIFT_PRESETS = [
   { label: '오후 14~23', start: '14:00', end: '23:00' },
   { label: '야간 22~07', start: '22:00', end: '07:00' },
 ];
-
-function calcInterrogationTimeKorean(endTimeStr) {
-  if (!endTimeStr || !endTimeStr.includes(':')) return '오후 5시 57분';
-  const [h, m] = endTimeStr.split(':').map(Number);
-  let total = h * 60 + m - 3;
-  if (total < 0) total += 24 * 60;
-  const nh = Math.floor(total / 60);
-  const nm = total % 60;
-  const period = nh < 12 ? '오전' : '오후';
-  const h12 = nh % 12 === 0 ? 12 : nh % 12;
-  return `${period} ${h12}시 ${String(nm).padStart(2, '0')}분`;
-}
-
-function isLateNightEnd(endTimeStr) {
-  if (!endTimeStr || !endTimeStr.includes(':')) return false;
-  const [h] = endTimeStr.split(':').map(Number);
-  return h >= 23 || h < 8;
-}
 
 function expandIsoDateRange(startIso, endIso) {
   if (!startIso) return [];
@@ -153,7 +134,7 @@ export default function Schedule({
         end_time: endTime,
       });
       setDirty(false);
-      onToast?.(`✅ 근무 루틴 저장! 근무일 ${calcInterrogationTimeKorean(endTime)}에 취조합니다.`);
+      onToast?.('✅ 근무 루틴 저장! 투표 날짜 추천에 반영됩니다.');
       onScheduleChanged?.();
     } catch (err) {
       onToast?.(err.message || '저장에 실패했습니다.');
@@ -240,11 +221,11 @@ export default function Schedule({
         return next;
       });
       if (res.type === 'off') {
-        onToast?.(`🏖️ ${selectedDate} 휴무/연차 등록 (취조 면제!)`);
+        onToast?.(`🏖️ ${selectedDate} 휴무/연차 등록 (하루 종일 약속 가능)`);
       } else if (res.type === 'busy') {
         onToast?.(`🔥 ${selectedDate} 선약/야근 등록 (약속 불가 처리)`);
       } else if (res.type === 'work') {
-        onToast?.(`🏢 ${selectedDate} 교대 출근일 등록 (퇴근 3분 전 취조 적용)`);
+        onToast?.(`🏢 ${selectedDate} 출근일 등록 (투표 추천에 반영)`);
       } else {
         onToast?.(`${selectedDate} 예외 일정 해제됨`);
       }
@@ -297,8 +278,6 @@ export default function Schedule({
 
   const firstWeekday = new Date(viewYear, viewMonth - 1, 1).getDay();
   const daysInMonth = new Date(viewYear, viewMonth, 0).getDate();
-  const interrogationKr = useMemo(() => calcInterrogationTimeKorean(endTime), [endTime]);
-  const lateNight = useMemo(() => isLateNightEnd(endTime), [endTime]);
   const overnight = startTime && endTime && endTime < startTime;
   const selectedExc = exceptions[selectedDate] || null;
   const activePresets = scheduleType === 'shift' ? SHIFT_PRESETS : FIXED_PRESETS;
@@ -320,9 +299,9 @@ export default function Schedule({
   return (
     <div className="pb-28 px-4 pt-5 space-y-5">
       <div>
-        <h1 className="text-xl font-black text-slate-900">근무 &amp; 취조 시간 설정</h1>
+        <h1 className="text-xl font-black text-slate-900">내 근무 설정</h1>
         <p className="text-xs text-slate-500 mt-1">
-          한 번만 설정해두면 퇴근 3분 전에 알아서 취조합니다.
+          근무표를 넣어두면 투표 날짜를 다 같이 되는 날로 추천해줍니다.
         </p>
       </div>
 
@@ -363,8 +342,8 @@ export default function Schedule({
           {scheduleType === 'shift' && (
             <div className="rounded-2xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-sky-900">
               <strong className="font-extrabold">교대·자유형 안내:</strong> 요일이 들쭉날쭉하면 아래 요일을
-              비워두고 달력에서 <strong>[🏢 출근/근무]</strong> 날짜만 콕콕 찍어두세요. 밤 11시 이후·새벽
-              퇴근도 매너 타임과 무관하게 취조가 발송됩니다.
+              비워두고 달력에서 <strong>[🏢 출근/근무]</strong> 날짜만 콕콕 찍어두세요. 야간 근무일은 저녁
+              약속 추천에서 자동으로 빠집니다.
             </div>
           )}
 
@@ -468,39 +447,18 @@ export default function Schedule({
             </div>
           </div>
 
-          {/* 실시간 취조 시간 안내 배너 */}
-          <div
-            className={`rounded-2xl border px-3.5 py-3 flex items-center gap-2.5 ${
-              lateNight ? 'border-indigo-200 bg-indigo-50' : 'border-red-200 bg-red-50'
-            }`}
-          >
-            {lateNight ? (
-              <Moon className="w-5 h-5 text-indigo-600 shrink-0" />
-            ) : (
-              <BellRing className="w-5 h-5 text-red-500 shrink-0" />
-            )}
+          {/* 취조 안내: 취조는 근무표와 무관하게 모임방 시각에 전원 동시 */}
+          <div className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-3 flex items-center gap-2.5">
+            <BellRing className="w-5 h-5 text-red-500 shrink-0" />
             <div className="text-xs leading-relaxed text-slate-800">
-              {lateNight ? (
-                <>
-                  🌙 심야/야간 퇴근 설정: 근무일{' '}
-                  <strong className="text-indigo-700 font-black">
-                    {overnight ? '익일 ' : ''}
-                    {interrogationKr}
-                  </strong>
-                  에 매너 타임과 무관하게 취조 알림이 울립니다.
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    (야간 근무일은 저녁 약속 추천에서 자동으로 제외됩니다)
-                  </div>
-                </>
-              ) : (
-                <>
-                  🔔 근무일 매일 <strong className="text-red-600 font-black">{interrogationKr}</strong>에
-                  퇴근 3분 전 취조 알림이 울립니다.
-                  <div className="text-[10px] text-slate-500 mt-0.5">
-                    (투표·생일 알림은 밤 23:00 ~ 아침 08:00 매너 타임에 보류)
-                  </div>
-                </>
-              )}
+              🔔 취조는 모임방 시각(
+              <strong className="text-red-600 font-black">
+                평일 {room?.interrogate_weekday || '18:00'} · 주말 {room?.interrogate_weekend || '12:00'}
+              </strong>
+              )에 전원 동시에 울립니다. 야근이면 그때 합류 시간만 고르면 돼요.
+              <div className="text-[10px] text-slate-500 mt-0.5">
+                (시각 변경: 홈 상단 방 이름 → 취조 시각 · 투표 알림은 밤 23:00 ~ 아침 08:00 보류)
+              </div>
             </div>
           </div>
 
@@ -696,7 +654,7 @@ export default function Schedule({
               }`}
             >
               🏖️ 휴무 / 연차
-              <div className="text-[10px] font-medium text-slate-500 mt-0.5">취조 알림 면제</div>
+              <div className="text-[10px] font-medium text-slate-500 mt-0.5">하루 종일 약속 가능</div>
             </button>
             <button
               type="button"

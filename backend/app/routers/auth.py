@@ -26,6 +26,7 @@ from app.schemas import (
     JoinRequest,
     JoinRoomByCodeRequest,
     RoomOut,
+    RoomSettingsIn,
     UpdateMeOut,
     UpdateProfileRequest,
     UserOut,
@@ -109,6 +110,8 @@ def _serialize_room(db: Session, room: Room) -> RoomOut:
         name=room.name,
         invite_code=room.invite_code,
         members=[UserOut.model_validate(m) for m in members],
+        interrogate_weekday=room.interrogate_weekday or "18:00",
+        interrogate_weekend=room.interrogate_weekend or "12:00",
     )
 
 
@@ -441,6 +444,30 @@ def get_room_detail(
     room = db.query(Room).filter(Room.id == room_id).first()
     if not room:
         raise HTTPException(status_code=404, detail="모임방을 찾을 수 없습니다.")
+    return _serialize_room(db, room)
+
+
+@router.patch("/rooms/{room_id}/settings", response_model=RoomOut)
+def update_room_settings(
+    room_id: str,
+    payload: RoomSettingsIn,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """방 취조 시각(평일/주말) 변경. 친구 모임이라 방 멤버 누구나 바꿀 수 있다."""
+    membership = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
+        .first()
+    )
+    if not membership:
+        raise HTTPException(status_code=403, detail="해당 모임방의 멤버가 아닙니다.")
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="모임방을 찾을 수 없습니다.")
+    room.interrogate_weekday = payload.interrogate_weekday
+    room.interrogate_weekend = payload.interrogate_weekend
+    db.commit()
     return _serialize_room(db, room)
 
 

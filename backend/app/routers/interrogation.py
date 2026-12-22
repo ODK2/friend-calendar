@@ -9,9 +9,8 @@ from app.deps import get_current_user
 from app.models import (
     DailyInterrogation,
     RoomMember,
-    ScheduleException,
+    Room,
     User,
-    WorkSchedule,
     now_kst,
     today_kst,
 )
@@ -27,7 +26,7 @@ from app.services.messages import (
 )
 from app.security import enforce_rate_limit
 from app.services.webpush import send_push_to_users
-from app.services.workday import is_working_on_date
+from app.services.workday import room_interrogation_time
 
 router = APIRouter(prefix="/api/interrogate", tags=["interrogation"])
 
@@ -60,7 +59,7 @@ def submit_interrogation_answer(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """퇴근 3분 전 취조 단계별 선택 결과 저장 -> 핵불닭 박제 문구 자동 생성 및 반환."""
+    """오늘 저녁 취조 단계별 선택 결과 저장 -> 핵불닭 박제 문구 자동 생성 및 반환."""
     membership = (
         db.query(RoomMember)
         .filter(RoomMember.room_id == payload.room_id, RoomMember.user_id == current_user.id)
@@ -196,7 +195,6 @@ def get_today_interrogation_board(
         .order_by(RoomMember.joined_at.asc())
         .all()
     )
-    member_ids = [u.id for u in members]
 
     records = {
         r.user_id: r
@@ -207,25 +205,12 @@ def get_today_interrogation_board(
         )
         .all()
     }
-    schedules = {
-        ws.user_id: ws
-        for ws in db.query(WorkSchedule).filter(WorkSchedule.user_id.in_(member_ids)).all()
-    }
-    exc_by_user = {
-        e.user_id: e.type
-        for e in db.query(ScheduleException)
-        .filter(
-            ScheduleException.user_id.in_(member_ids),
-            ScheduleException.target_date == today,
-        )
-        .all()
-    }
+    room = db.query(Room).filter(Room.id == room_id).first()
+    ask_at = room_interrogation_time(room, today).strftime("%H:%M") if room else "18:00"
 
     cards: List[InterrogationCardOut] = []
     for u in members:
         rec = records.get(u.id)
-        ws = schedules.get(u.id)
-        is_off = not is_working_on_date(ws, exc_by_user.get(u.id), today)
 
         if rec and rec.answered_at:
             cards.append(
@@ -269,25 +254,13 @@ def get_today_interrogation_board(
                     is_off=False,
                 )
             )
-        elif is_off:
-            cards.append(
-                InterrogationCardOut(
-                    user_id=u.id,
-                    nickname=u.nickname,
-                    target_date=today,
-                    status_text=f"🏖️ {u.nickname}: 오늘 휴무/연차 (취조 면제)",
-                    answered=False,
-                    is_off=True,
-                )
-            )
         else:
-            end_str = ws.end_time.strftime("%H:%M") if ws else "18:00"
             cards.append(
                 InterrogationCardOut(
                     user_id=u.id,
                     nickname=u.nickname,
                     target_date=today,
-                    status_text=f"👀 {u.nickname}: 퇴근({end_str}) 3분 전 취조 대기 중",
+                    status_text=f"👀 {u.nickname}: 오늘 {ask_at} 취조 대기 중",
                     answered=False,
                     is_off=False,
                 )
@@ -302,13 +275,13 @@ def trigger_test_interrogation_push(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """내 기기로 퇴근 3분 전 취조 푸시를 즉시 테스트 발송한다."""
+    """내 기기로 취조 푸시를 즉시 테스트 발송한다."""
     enforce_rate_limit(f"test-push:{current_user.id}", *TEST_PUSH_LIMIT, "테스트 푸시는 1분에 3번까지입니다.")
     msg = get_initial_interrogation_message()
     sent = send_push_to_users(
         db,
         [current_user.id],
-        title="🔥 퇴근 3분 전 취조 시작",
+        title="🔥 오늘 저녁 취조 시작",
         body=msg,
         url="/?interrogate=1",
         tag=f"interrogate-test-{today_kst().isoformat()}",

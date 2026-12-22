@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     name VARCHAR(100) NOT NULL,
     invite_code VARCHAR(12) NOT NULL UNIQUE,
+    interrogate_weekday VARCHAR(5) NOT NULL DEFAULT '18:00',  -- 평일 방 전원 취조 시각
+    interrogate_weekend VARCHAR(5) NOT NULL DEFAULT '12:00',  -- 주말 방 전원 취조 시각
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -123,6 +125,8 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS pin_hash VARCHAR(200);
 ALTER TABLE events DROP COLUMN IF EXISTS excluded_user_id;
 ALTER TABLE schedule_exceptions DROP CONSTRAINT IF EXISTS schedule_exceptions_type_check;
 ALTER TABLE schedule_exceptions ADD CONSTRAINT schedule_exceptions_type_check CHECK (type IN ('off', 'busy', 'work'));
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS interrogate_weekday VARCHAR(5) NOT NULL DEFAULT '18:00';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS interrogate_weekend VARCHAR(5) NOT NULL DEFAULT '12:00';
 
 -- 인덱스
 CREATE INDEX IF NOT EXISTS idx_room_members_user ON room_members(user_id);

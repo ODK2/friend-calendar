@@ -37,6 +37,10 @@ def get_db():
 # (컬럼 변경이 잦아지면 Alembic 도입 권장)
 _ADDED_COLUMNS = {
     "users": {"pin_hash": "VARCHAR(200)"},
+    "rooms": {
+        "interrogate_weekday": "VARCHAR(5) NOT NULL DEFAULT '18:00'",
+        "interrogate_weekend": "VARCHAR(5) NOT NULL DEFAULT '12:00'",
+    },
 }
 
 

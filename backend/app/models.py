@@ -67,6 +67,9 @@ class Room(Base):
     id = Column(String(36), primary_key=True, default=gen_uuid)
     name = Column(String(100), nullable=False)
     invite_code = Column(String(12), unique=True, nullable=False, index=True)
+    # 방 전원에게 동시에 오는 '오늘 저녁 약속 있냐' 취조 시각 (HH:MM, KST). 평일/주말(토·일) 따로
+    interrogate_weekday = Column(String(5), nullable=False, default="18:00", server_default="18:00")
+    interrogate_weekend = Column(String(5), nullable=False, default="12:00", server_default="12:00")
     created_at = Column(DateTime(timezone=True), default=now_kst, nullable=False)
 
     members = relationship("RoomMember", back_populates="room", cascade="all, delete-orphan")

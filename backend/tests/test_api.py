@@ -20,7 +20,7 @@ os.environ["ENABLE_SCHEDULER"] = "false"
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import DailyInterrogation, Event, KST, NotificationLog, User, WorkSchedule  # noqa: E402
+from app.models import DailyInterrogation, Event, KST, NotificationLog, User  # noqa: E402
 from app.security import limiter  # noqa: E402
 from app.services.scheduler import (  # noqa: E402
     is_manner_time,
@@ -91,7 +91,6 @@ def test_full_room_schedule_interrogation_and_vote_flow(client: TestClient):
         },
     )
     assert ws_res.status_code == 200
-    assert ws_res.json()["interrogation_time"] == "17:57"
 
     # 3. 예외 일정 등록(off / busy) 및 토글 해제
     tomorrow = (date.today() + timedelta(days=1)).isoformat()
@@ -255,13 +254,10 @@ def test_scheduler_triggers_and_manner_time(client: TestClient):
     assert is_manner_time(datetime(2026, 12, 18, 8, 0, tzinfo=KST)) is False
     assert is_manner_time(datetime(2026, 12, 18, 17, 57, tzinfo=KST)) is False
 
-    # 스케줄러 시뮬레이션: 퇴근 3분 전 취조 & +10/+30/+60 추격 -> 연락 두절 박제
+    # 스케줄러 시뮬레이션: 방 취조 시각(평일 18:00) 전원 취조 & +10/+30/+60 추격 -> 연락 두절 박제
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.nickname == "철수").first()
-        ws = db.query(WorkSchedule).filter(WorkSchedule.user_id == user.id).first()
-        ws.work_days = [1, 2, 3, 4, 5, 6, 7]
-        ws.end_time = time(18, 0)
 
         # 오늘 기존 취조 기록 제거 후 시뮬레이션
         sim_date = date(2026, 12, 18)  # 금요일
@@ -269,7 +265,10 @@ def test_scheduler_triggers_and_manner_time(client: TestClient):
         db.commit()
 
         with patch("app.services.scheduler.send_push_to_users") as mock_push:
-            t0 = datetime(2026, 12, 18, 17, 57, tzinfo=KST)
+            # 17:59엔 아직 아무도 안 받음
+            run_interrogation_triggers(db, datetime(2026, 12, 18, 17, 59, tzinfo=KST))
+            assert not mock_push.called
+            t0 = datetime(2026, 12, 18, 18, 0, tzinfo=KST)
             run_interrogation_triggers(db, t0)
             assert mock_push.called
 
@@ -379,37 +378,40 @@ def test_rate_limits(client: TestClient):
 
 def test_scheduler_catchup_and_dedupe(client: TestClient):
     limiter.reset()
-    u = client.post("/api/auth/join", json={"nickname": "늦잠", "pin": "5555"}).json()
+    u = client.post("/api/auth/join", json={"nickname": "늦잠", "room_name": "늦잠방", "pin": "5555"}).json()
+    # 방 평일 취조 시각을 19:00으로 바꿔 둔다 (2026-12-21 월요일 기준)
+    res = client.patch(
+        f"/api/rooms/{u['room']['id']}/settings",
+        headers=auth_headers(u["token"]),
+        json={"interrogate_weekday": "19:00", "interrogate_weekend": "12:00"},
+    )
+    assert res.status_code == 200 and res.json()["interrogate_weekday"] == "19:00"
     db = SessionLocal()
     try:
-        ws = db.query(WorkSchedule).filter(WorkSchedule.user_id == u["user"]["id"]).first()
-        ws.work_days = [1, 2, 3, 4, 5, 6, 7]
-        ws.end_time = time(19, 0)  # 취조 18:57
-        db.commit()
         uid = u["user"]["id"]
 
         def push_targets(mock):
             return [c.args[1] for c in mock.call_args_list]
 
         with patch("app.services.scheduler.send_push_to_users") as mock_push:
-            # 서버가 18:57 tick을 놓치고 19:04에 깨어나도 발송
-            run_interrogation_triggers(db, datetime(2026, 12, 19, 19, 4, tzinfo=KST))
+            # 서버가 19:00 tick을 놓치고 19:04에 깨어나도 발송
+            run_interrogation_triggers(db, datetime(2026, 12, 21, 19, 4, tzinfo=KST))
             assert [uid] in push_targets(mock_push)
             mock_push.reset_mock()
 
             # 같은 날 다시 돌아도 중복 발송 없음
-            run_interrogation_triggers(db, datetime(2026, 12, 19, 19, 5, tzinfo=KST))
+            run_interrogation_triggers(db, datetime(2026, 12, 21, 19, 5, tzinfo=KST))
             assert [uid] not in push_targets(mock_push)
 
             # +65분에 깨어나면 1/2/3차를 연달아 보내지 않고 3차 한 번만
             mock_push.reset_mock()
-            run_interrogation_triggers(db, datetime(2026, 12, 19, 20, 10, tzinfo=KST))
+            run_interrogation_triggers(db, datetime(2026, 12, 21, 20, 10, tzinfo=KST))
             mine = [c for c in mock_push.call_args_list if c.args[1] == [uid]]
             assert len(mine) == 1 and "3차" in mine[0].kwargs["title"]
 
         with patch("app.services.scheduler.send_push_to_users") as mock_push:
             # 허용 범위(60분)를 넘긴 날은 발송하지 않음
-            run_interrogation_triggers(db, datetime(2026, 12, 20, 20, 30, tzinfo=KST))
+            run_interrogation_triggers(db, datetime(2026, 12, 22, 20, 30, tzinfo=KST))
             assert [uid] not in push_targets(mock_push)
 
         with patch("app.services.scheduler.send_push_to_users") as mock_bday:

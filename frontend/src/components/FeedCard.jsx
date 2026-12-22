@@ -37,6 +37,18 @@ const STYLE_BY_CHOICE = {
     badge: 'bg-sky-100 text-sky-700',
     tag: '남자끼리',
   },
+  overtime: {
+    border: 'border-violet-200',
+    bg: 'bg-violet-50/85',
+    badge: 'bg-violet-100 text-violet-700',
+    tag: '야근 후 합류',
+  },
+  overtime_no: {
+    border: 'border-slate-300',
+    bg: 'bg-slate-100',
+    badge: 'bg-slate-700 text-white',
+    tag: '회사 노예',
+  },
 };
 
 export default function FeedCard({ item, isMe, onOpenInterrogate }) {

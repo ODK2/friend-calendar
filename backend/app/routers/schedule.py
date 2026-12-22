@@ -43,11 +43,6 @@ def _parse_hhmm(value: str) -> time:
         raise HTTPException(status_code=400, detail=f"시간 형식이 올바르지 않습니다: {value} (예: 18:00)")
 
 
-def _calc_interrogation_time(end_t: time) -> str:
-    dt = datetime.combine(date(2000, 1, 2), end_t) - timedelta(minutes=3)
-    return dt.strftime("%H:%M")
-
-
 def _serialize_work_schedule(ws: WorkSchedule) -> WorkScheduleOut:
     return WorkScheduleOut(
         user_id=ws.user_id,
@@ -55,7 +50,6 @@ def _serialize_work_schedule(ws: WorkSchedule) -> WorkScheduleOut:
         work_days=ws.work_days or [],
         start_time=ws.start_time.strftime("%H:%M"),
         end_time=ws.end_time.strftime("%H:%M"),
-        interrogation_time=_calc_interrogation_time(ws.end_time),
     )
 
 

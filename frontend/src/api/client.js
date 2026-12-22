@@ -74,6 +74,8 @@ export const api = {
   joinRoomByCode: (invite_code) =>
     request('/api/rooms/join', { method: 'POST', body: JSON.stringify({ invite_code }) }),
   leaveRoom: (roomId) => request(`/api/rooms/${roomId}/members/me`, { method: 'DELETE' }),
+  updateRoomSettings: (roomId, body) =>
+    request(`/api/rooms/${roomId}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
 
   // Schedule
   getBaseSchedule: () => request('/api/schedule/base'),

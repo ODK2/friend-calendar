@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import FeedCard from '../components/FeedCard';
 import { CalendarSkeleton, FeedSkeleton } from '../components/Skeleton';
+import { appUrl, shareOrCopy } from '../utils/share';
 import { api } from '../api/client';
 import { WEEKDAYS, formatCountdown, formatKoreanDate, toIsoDate } from '../utils/date';
 
@@ -104,6 +105,8 @@ export default function Home({
     };
   }, [interrogations]);
 
+  const ghostCount = newsCards.filter((x) => !x.answered && x.retry_count > 0).length;
+
   const urgentEvent = useMemo(() => {
     const open = (events || []).filter((e) => e.status === 'open');
     if (!open.length) return null;
@@ -111,24 +114,54 @@ export default function Home({
   }, [events]);
 
   // 초대 링크 공유: 폰이면 카톡 등 공유창, 아니면 링크 복사. 링크를 누르면 초대코드가 자동 입력된다
-  const handleShareInvite = async () => {
-    const url = `${window.location.origin}/?invite=${encodeURIComponent(room.invite_code)}`;
-    const text = `🔥 [${room.name}] 집착 캘린더 들어와라. 링크 누르고 닉네임만 정하면 끝 (초대코드 ${room.invite_code})`;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: '집착 캘린더 초대', text, url });
+  const handleShareInvite = () =>
+    shareOrCopy(
+      {
+        title: '집착 캘린더 초대',
+        text: `🔥 [${room.name}] 집착 캘린더 들어와라. 링크 누르고 닉네임만 정하면 끝 (초대코드 ${room.invite_code})`,
+        url: appUrl({ invite: room.invite_code }),
+      },
+      onToast,
+      '📋 초대 링크 복사 완료! 단톡방에 붙여넣으세요.'
+    );
+
+  // 방 취조 시각: 오늘이 주말이면 주말 시각
+  const weekdayAt = room.interrogate_weekday || '18:00';
+  const weekendAt = room.interrogate_weekend || '12:00';
+  const todayDow = new Date().getDay();
+  const todayAskAt = todayDow === 0 || todayDow === 6 ? weekendAt : weekdayAt;
+
+  // 오늘 저녁 집합 현황(참전/불참/무응답)을 카톡 단톡방에 공유. 링크 누르면 바로 취조 화면
+  const handleShareSummary = () => {
+    const JOIN = { immediate: () => '바로', around_8pm: (t) => t, overtime: (t) => `야근 후 ${t}` };
+    const SKIP = { rest_today: '쉰대', female: '여자 만나러 감🔥', male_with_female: '여자 낀 약속🚨', male_only: '남자끼리', overtime_no: '야근' };
+    const join = [];
+    const skip = [];
+    const ghost = [];
+    (interrogations || []).forEach((x) => {
+      if (!x.answered) {
+        ghost.push(x.retry_count >= 3 ? `${x.nickname}(연락 두절)` : x.nickname);
         return;
-      } catch (err) {
-        if (err?.name === 'AbortError') return; // 사용자가 공유창을 닫음
       }
-    }
-    try {
-      await navigator.clipboard.writeText(`${text}\n${url}`);
-      onToast?.('📋 초대 링크 복사 완료! 단톡방에 붙여넣으세요.');
-    } catch {
-      onToast?.(`초대 링크: ${url}`);
-    }
+      const t = (x.status_text || '').match(/\d{2}:\d{2}/)?.[0] || '20:00';
+      if (JOIN[x.detail_choice]) join.push(`${x.nickname}(${JOIN[x.detail_choice](t)})`);
+      else skip.push(`${x.nickname}(${SKIP[x.detail_choice] || '불참'})`);
+    });
+    const lines = [
+      join.length && `✅ 참전 ${join.length}: ${join.join(', ')}`,
+      skip.length && `❌ 불참 ${skip.length}: ${skip.join(', ')}`,
+      ghost.length && `💀 무응답: ${ghost.join(', ')}`,
+    ].filter(Boolean);
+    return shareOrCopy(
+      {
+        title: '오늘 저녁 집합 현황',
+        text: `🔥 [${room.name}] 오늘 저녁 집합 현황\n${lines.join('\n')}\n${ghost.length ? '안 분 놈 지금 당장 불어라 👇' : '👇'}`,
+        url: appUrl({ interrogate: 1, room: room.id }),
+      },
+      onToast
+    );
   };
+
 
   const shiftMonth = (delta) => {
     let m = viewMonth + delta;
@@ -236,9 +269,14 @@ export default function Home({
         {/* 1. 오늘의 취조 박제판 */}
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <Siren className="w-4 h-4 text-red-500" />
-              <h2 className="text-sm font-black text-slate-900">오늘의 취조 박제판</h2>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Siren className="w-4 h-4 text-red-500 shrink-0" />
+                <h2 className="text-sm font-black text-slate-900 whitespace-nowrap">오늘의 취조 박제판</h2>
+              </div>
+              <div className="pl-5 text-[11px] font-semibold text-slate-400">
+                평일 {weekdayAt} · 주말 {weekendAt} 전원 취조
+              </div>
             </div>
             <button
               type="button"
@@ -253,6 +291,16 @@ export default function Home({
             <FeedSkeleton />
           ) : (
             <>
+              {/* 취조가 시작됐으면 집합 현황을 카톡 단톡방에 공유 */}
+              {newsCards.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleShareSummary}
+                  className="w-full py-2.5 rounded-xl bg-yellow-300 hover:bg-yellow-400 text-xs font-black text-slate-900 inline-flex items-center justify-center gap-1.5 shadow-sm"
+                >
+                  📢 집합 현황 카톡 단톡방에 공유{ghostCount > 0 ? ` (씹는 놈 ${ghostCount}명 박제)` : ''}
+                </button>
+              )}
               {/* 소식 있는 사람(답변/추격/연락두절)만 카드로 */}
               {newsCards.length > 0 ? (
                 <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1 -mx-4 px-4">
@@ -267,7 +315,7 @@ export default function Home({
                 </div>
               ) : (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-3 text-xs font-semibold text-slate-500">
-                  아직 아무도 안 불었어요. 퇴근 3분 전에 하나씩 박제됩니다 👀
+                  아직 아무도 안 불었어요. 오늘 {todayAskAt}에 전원 취조합니다 👀
                 </div>
               )}
               {/* 대기/휴무는 한 줄로 */}
@@ -275,7 +323,7 @@ export default function Home({
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] text-slate-500">
                   {waiting.length > 0 && (
                     <span>
-                      ⏳ 퇴근 대기{' '}
+                      ⏳ 대기{' '}
                       <span className="font-bold text-slate-700">
                         {waiting.map((w) => (w.user_id === currentUser?.id ? `${w.nickname}(나)` : w.nickname)).join(', ')}
                       </span>

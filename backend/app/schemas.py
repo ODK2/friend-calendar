@@ -26,6 +26,17 @@ class RoomOut(BaseModel):
     name: str
     invite_code: str
     members: List[UserOut] = Field(default_factory=list)
+    interrogate_weekday: str = "18:00"
+    interrogate_weekend: str = "12:00"
+
+
+# 취조 시각: 08:00 ~ 21:30, 30분 단위 (추격 +60분이 밤 11시 매너 타임 전에 끝나도록)
+INTERROGATE_TIME_PATTERN = r"^(0[89]|1[0-9]|2[01]):(00|30)$"
+
+
+class RoomSettingsIn(BaseModel):
+    interrogate_weekday: str = Field(..., pattern=INTERROGATE_TIME_PATTERN)
+    interrogate_weekend: str = Field(..., pattern=INTERROGATE_TIME_PATTERN)
 
 
 class JoinRequest(BaseModel):
@@ -76,7 +87,6 @@ class WorkScheduleOut(BaseModel):
     work_days: List[int]
     start_time: str
     end_time: str
-    interrogation_time: str  # HH:MM (end_time - 3 min)
 
 
 class ScheduleExceptionIn(BaseModel):
@@ -122,8 +132,12 @@ class InterrogationAnswerIn(BaseModel):
         "female",
         "male_with_female",
         "male_only",
+        "overtime",      # 야근 중, selected_time에 합류
+        "overtime_no",   # 야근 때문에 오늘 못 옴
     ]
-    selected_time: Optional[Literal["20:00", "20:30", "21:00", "21:30", "22:00"]] = None
+    selected_time: Optional[
+        Literal["19:00", "19:30", "20:00", "20:30", "21:00", "21:30", "22:00", "22:30"]
+    ] = None
 
 
 class InterrogationIgnoreIn(BaseModel):
