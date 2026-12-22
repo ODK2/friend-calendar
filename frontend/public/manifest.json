@@ -1,0 +1,24 @@
+{
+  "name": "집착 캘린더 - 핵불닭 찐친 모임",
+  "short_name": "집착캘린더",
+  "description": "퇴근 3분 전 자동 취조 & 핵불닭맛 투표 집착 알림",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F4F5F7",
+  "theme_color": "#EF4444",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
